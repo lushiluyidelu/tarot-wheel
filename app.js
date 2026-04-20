@@ -53,7 +53,17 @@ const state = {
     circleProgress: 0,          // 画圈进度
     circleComplete: false,      // 画圈是否完成
     circleHoldStartTime: null,  // 画圈完成后的保持开始时间
-    stackTightness: 0.5         // 牌堆紧凑度 (0=散开, 1=聚拢)
+    stackTightness: 0.5,        // 牌堆紧凑度 (0=散开, 1=聚拢)
+    // 洗牌仪式状态机
+    stackPhase: 'idle',         // 牌堆阶段: 'idle' | 'activated' | 'shuffling' | 'expanded' | 'selecting'
+    shuffleCount: 0,            // 洗牌次数计数
+    hasGathered: false,         // 是否已完成聚拢（用于洗牌计数）
+    lastTightness: 0.5,         // 上一次紧凑度（用于检测聚拢/散开变化）
+    // 选牌相关状态
+    highlightedCardIndex: -1,   // 当前高亮的卡牌索引 (-1 表示无高亮)
+    grabReady: false,           // 是否进入抓取准备状态
+    grabReadyStartTime: null,   // 抓取准备开始时间
+    grabReadyCardIndex: -1      // 抓取准备对应的卡牌索引
 };
 
 // 导出state到全局（供手势模块使用）
@@ -456,6 +466,55 @@ function handleLongPressEnd(e) {
 }
 
 /**
+ * 根据索引选牌（用于手势抓取选牌）
+ * @param {number} index - 卡牌索引
+ */
+function selectCardByIndex(index) {
+    if (state.selectedCards.length >= 3) return;
+
+    const elements = window.elements;
+    const cards = elements.cardRing.querySelectorAll('.tarot-card');
+    const targetCard = cards[index];
+
+    if (!targetCard) return;
+
+    const cardData = state.ringCards[index];
+
+    // 检查是否已选中
+    if (state.selectedCards.some(c => c.id === cardData.id)) return;
+
+    // 添加正逆位信息
+    const selectedCard = {
+        ...cardData,
+        isReversed: Math.random() > 0.5,
+        slot: state.slots[state.currentSlotIndex]
+    };
+
+    state.selectedCards.push(selectedCard);
+
+    // 清除高亮状态
+    targetCard.classList.remove('highlighted', 'grab-ready');
+
+    // 执行飞行动画
+    flyCardToSlot(targetCard, selectedCard, state.currentSlotIndex);
+
+    // 更新卡槽索引
+    state.currentSlotIndex++;
+
+    // 更新状态为 selecting
+    state.stackPhase = 'selecting';
+
+    console.log(`[选牌] 已选择 ${state.selectedCards.length}/3 张牌`);
+
+    // 检查是否选满3张
+    if (state.selectedCards.length >= 3) {
+        setTimeout(() => {
+            goToReadingPage();
+        }, 1000);
+    }
+}
+
+/**
  * 选中聚焦的卡牌
  */
 function selectFocusedCard() {
@@ -837,7 +896,13 @@ window.startExperience = startExperience; // 开场按钮调用
 // 牌堆页新增导出
 window.updateCircleProgress = updateCircleProgress;
 window.triggerCircleComplete = triggerCircleComplete;
-window.updateStackTightness = updateStackTightness;
+window.updateStackSpread = updateStackSpread;
+window.updateShuffleProgress = updateShuffleProgress;
+window.activateStack = activateStack;
+window.triggerExpand = triggerExpand;
+window.selectCardByIndex = selectCardByIndex;
+window.burstShuffleParticles = burstShuffleParticles;
+window.burstParticles = burstParticles;
 
 // ==================== 开场动画 ====================
 /**
@@ -961,9 +1026,14 @@ function startExperience() {
     initStackParticleCanvas();
 
     // 自动启动牌堆页的手势模式
-    if (window.gestureModule && window.gestureModule.enableForStackPage) {
-        window.gestureModule.enableForStackPage();
-    }
+    setTimeout(() => {
+        if (window.gestureModule && window.gestureModule.enableForStackPage) {
+            console.log('[牌堆页] 启动手势模块');
+            window.gestureModule.enableForStackPage();
+        } else {
+            console.error('[牌堆页] 手势模块未加载');
+        }
+    }, 100);
 
     // 播放背景音乐
     if (audioElement && !state.isMuted) {
@@ -1311,37 +1381,391 @@ function createLightPillar(targetElement) {
 /**
  * 创建螺旋牌堆
  */
-// ==================== 牌堆紧凑度控制 ====================
+// ==================== 洗牌仪式控制 ====================
+/**
+ * 激活牌堆
+ * 画圈触发激活，牌堆开始发光
+ */
+function activateStack() {
+    if (state.stackPhase !== 'idle') return;
+
+    console.log('[洗牌仪式] 牌堆激活');
+    state.stackPhase = 'activated';
+
+    // 添加激活发光效果
+    const stackCards = elements.cardStack.querySelectorAll('.card-stack-item');
+    stackCards.forEach(card => {
+        card.classList.add('activated');
+    });
+
+    // 更新提示文字
+    const hintMain = document.querySelector('.hint-main');
+    const hintSub = document.querySelector('.hint-sub');
+    if (hintMain) hintMain.textContent = '开始洗牌';
+    if (hintSub) hintSub.textContent = '张开手掌靠近/远离来洗牌';
+}
+
+/**
+ * 触发环形展开（丝滑过渡）
+ */
+function triggerExpand() {
+    const tarotState = window.tarotState;
+    if (!tarotState || (tarotState.stackPhase !== 'activated' && tarotState.stackPhase !== 'shuffling')) return;
+
+    console.log('[洗牌仪式] 洗牌完成，触发展开动画');
+    tarotState.stackPhase = 'expanded';
+
+    // 隐藏洗牌进度提示
+    const hint = document.querySelector('.stack-hint');
+    if (hint) {
+        hint.style.transition = 'opacity 0.5s ease';
+        hint.style.opacity = '0';
+    }
+
+    // 动画序列：展开 → 粒子爆发 → 牌堆直接变形为环形
+    // 1. 先展开牌堆（视觉高潮）
+    if (window.gestureModule && window.gestureModule.setShuffleTarget) {
+        window.gestureModule.setShuffleTarget(1);
+    }
+
+    // 2. 800ms 后收拢 + 粒子爆发
+    setTimeout(() => {
+        // 收拢
+        if (window.gestureModule && window.gestureModule.setShuffleTarget) {
+            window.gestureModule.setShuffleTarget(0.05);
+        }
+        // 粒子爆发
+        burstParticles(28);
+    }, 800);
+
+    // 3. 1400ms 后直接过渡到选牌页（牌堆变形为环形）
+    setTimeout(() => {
+        morphStackToRing();
+    }, 1400);
+}
+
+/**
+ * 牌堆直接变形为环形（丝滑过渡）
+ */
+function morphStackToRing() {
+    console.log('[过渡] 牌堆变形为环形');
+
+    const stackCards = elements.cardStack.querySelectorAll('.card-stack-item');
+    const cardCount = stackCards.length;
+
+    // 选牌页环形半径
+    const ringRadius = CONFIG.ringRadius;
+    const ringTilt = CONFIG.ringTilt * Math.PI / 180;
+    const angleStep = 360 / cardCount;
+
+    // 停止洗牌动画循环
+    if (window.gestureModule && window.gestureModule.stopShuffleLoop) {
+        window.gestureModule.stopShuffleLoop();
+    }
+
+    // 添加过渡类（启用平滑动画）
+    stackCards.forEach(card => {
+        card.classList.add('morphing');
+    });
+
+    // 计算每张牌的目标位置
+    stackCards.forEach((card, index) => {
+        const angle = index * angleStep;
+        const angleRad = angle * Math.PI / 180;
+
+        // 3D环形位置
+        const x = Math.cos(angleRad) * ringRadius;
+        const y = Math.sin(angleRad) * ringRadius * Math.sin(ringTilt);
+        const z = Math.sin(angleRad) * ringRadius * Math.cos(ringTilt);
+        const rotateY = -angle;
+
+        // 应用变换（带过渡动画）
+        card.style.transition = 'transform 1.2s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.6s ease';
+        card.style.transform = `
+            translateX(${x}px)
+            translateY(${y}px)
+            translateZ(${z}px)
+            rotateY(${rotateY}deg)
+        `;
+        card.style.opacity = '1';
+        card.style.left = '50%';
+        card.style.top = '50%';
+        card.style.marginLeft = '0';
+        card.style.marginTop = '0';
+    });
+
+    // 1200ms 后切换到选牌页
+    setTimeout(() => {
+        transitionToSelectionPageSmooth();
+    }, 1200);
+}
+
+/**
+ * 粒子爆发效果（洗牌时触发）
+ */
+function burstShuffleParticles(count) {
+    if (!elements.cardStack) return;
+
+    // 获取牌堆中心位置
+    const stackRect = elements.cardStack.getBoundingClientRect();
+    const cx = stackRect.left + stackRect.width / 2;
+    const cy = stackRect.top + stackRect.height / 2;
+
+    for (let i = 0; i < count; i++) {
+        const particle = document.createElement('div');
+        particle.className = 'shuffle-particle';
+        const size = 0.8 + Math.random() * 1.2;  // 更小的粒子
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 25 + Math.random() * 50;
+
+        particle.style.cssText = `
+            width: ${size}px;
+            height: ${size}px;
+            left: ${cx + (Math.random() - 0.5) * 20}px;
+            top: ${cy + (Math.random() - 0.5) * 30}px;
+        `;
+        document.body.appendChild(particle);
+
+        // 动画
+        particle.animate([
+            { opacity: 0.7, transform: 'translate(0, 0) scale(1)' },
+            { opacity: 0, transform: `translate(${Math.cos(angle) * speed}px, ${Math.sin(angle) * speed}px) scale(0.2)` }
+        ], {
+            duration: 300 + Math.random() * 300,
+            easing: 'ease-out'
+        }).onfinish = () => particle.remove();
+    }
+}
+
+/**
+ * 丝滑过渡到选牌页
+ */
+function transitionToSelectionPageSmooth() {
+    console.log('[过渡] 切换到选牌页');
+
+    // 设置选牌状态
+    state.stackPhase = 'selecting';
+
+    // 获取牌堆页卡牌的当前位置（已变形为环形）
+    const stackCards = elements.cardStack.querySelectorAll('.card-stack-item');
+    const stackPositions = [];
+    stackCards.forEach((card, i) => {
+        const rect = card.getBoundingClientRect();
+        stackPositions.push({
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2,
+            rotation: card.style.transform.match(/rotateY\(([-\d.]+)deg\)/)?.[1] || 0
+        });
+    });
+
+    // 快速淡出牌堆页背景
+    elements.stackPage.style.transition = 'opacity 0.3s ease';
+    elements.stackPage.style.opacity = '0';
+
+    // 300ms 后切换页面
+    setTimeout(() => {
+        // 隐藏牌堆页
+        elements.stackPage.classList.remove('active');
+        elements.stackPage.classList.add('hidden');
+        elements.stackPage.style.opacity = '1';
+        state.stackPageActive = false;
+
+        // 显示选牌页
+        elements.selectionPage.classList.remove('hidden');
+        elements.selectionPage.classList.add('active');
+
+        // 创建选牌页卡牌（从牌堆位置飞入）
+        createCardRingFromPositions(stackPositions);
+
+        // 初始化选牌页功能
+        initEnergyRingCanvas();
+        initControlButtons();
+        initParticleCanvas();
+
+        // 切换手势模块
+        if (window.gestureModule && window.gestureModule.switchToSelectionPage) {
+            window.gestureModule.switchToSelectionPage();
+        }
+
+        console.log('[选牌页] 已激活');
+    }, 300);
+}
+
+/**
+ * 从位置创建环形卡牌（丝滑飞入）
+ */
+function createCardRingFromPositions(startPositions) {
+    elements.cardRing.innerHTML = '';
+
+    const angleStep = 360 / CONFIG.cardCount;
+
+    state.ringCards.forEach((card, index) => {
+        const angle = index * angleStep;
+        const cardElement = createCardElement(card, index, angle);
+
+        // 设置起始位置（从牌堆页的当前位置）
+        if (startPositions[index]) {
+            const pos = startPositions[index];
+            const startX = pos.x - window.innerWidth / 2;
+            const startY = pos.y - window.innerHeight / 2;
+
+            cardElement.style.transition = 'none';
+            cardElement.style.transform = `
+                translateX(${startX}px)
+                translateY(${startY}px)
+                translateZ(0)
+                rotateY(${pos.rotation}deg)
+                scale(1)
+            `;
+        }
+
+        elements.cardRing.appendChild(cardElement);
+    });
+
+    // 立即设置初始位置
+    updateCardPositions();
+
+    // 短暂延迟后启用过渡，让卡牌平滑飞到环形位置
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+            const cards = elements.cardRing.querySelectorAll('.tarot-card');
+            cards.forEach(card => {
+                card.style.transition = 'transform 0.8s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.8s ease';
+                card.classList.add('ready');
+            });
+            // 强制更新位置触发动画
+            updateCardPositions();
+        });
+    });
+}
+
+/**
+ * 粒子爆发效果（完成时）
+ */
+function burstParticles(count) {
+    const cx = window.innerWidth * 0.5;
+    const cy = window.innerHeight * 0.5;
+
+    for (let i = 0; i < count; i++) {
+        const particle = document.createElement('div');
+        particle.className = 'shuffle-particle';
+        const size = 1.2 + Math.random() * 2;
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 50 + Math.random() * 100;
+
+        particle.style.cssText = `
+            width: ${size}px;
+            height: ${size}px;
+            left: ${cx + (Math.random() - 0.5) * 50}px;
+            top: ${cy + (Math.random() - 0.5) * 70}px;
+        `;
+        document.body.appendChild(particle);
+
+        particle.animate([
+            { opacity: 0.85, transform: 'translate(0, 0) scale(1)' },
+            { opacity: 0, transform: `translate(${Math.cos(angle) * speed}px, ${Math.sin(angle) * speed}px) scale(0)` }
+        ], {
+            duration: 600 + Math.random() * 600,
+            easing: 'ease-out'
+        }).onfinish = () => particle.remove();
+    }
+}
+
 /**
  * 更新牌堆紧凑度
  * @param {number} tightness - 紧凑度值 (0=散开, 1=聚拢)
  */
-function updateStackTightness(tightness) {
+/**
+ * 更新牌堆散开程度（参考参考文件的方法）
+ * @param {number} spread - 散开程度 (0=聚拢, 1=完全散开)
+ */
+function updateStackSpread(spread) {
     if (!elements.cardStack) return;
 
-    state.stackTightness = tightness;
-
     const stackCards = elements.cardStack.querySelectorAll('.card-stack-item');
+    const cardCount = stackCards.length;
 
-    // 基础参数
-    const baseYOffset = 3;      // 基础垂直间距
-    const baseXOffset = 10;     // 基础水平偏移半径
-    const baseRotation = 20;    // 基础旋转角度
+    // 预计算每张牌的轨道位置（稳定）
+    if (!state.stackSlots || state.stackSlots.length !== cardCount) {
+        state.stackSlots = Array.from({ length: cardCount }, (_, i) => {
+            const baseAngle = (i / cardCount) * Math.PI * 2;
+            const jitter = (Math.random() - 0.5) * 0.22;
+            const rScale = 0.85 + Math.random() * 0.3;
+            const selfRot = (Math.random() - 0.5) * 90;
+            return { angle: baseAngle + jitter, rScale, selfRot };
+        });
+    }
 
-    stackCards.forEach((cardDiv, index) => {
-        const spiralAngle = (index / CONFIG.cardCount) * Math.PI * 4;
+    // 环形半径参数 - 增大散开幅度
+    const rx = 220;  // 水平半径（散开时最大）
+    const ry = 140;  // 垂直半径（椭圆）
 
-        // 根据紧凑度动态计算参数
-        // tightness=0 (散开): yOffset=3px, xOffset=10px, rotation=20deg
-        // tightness=1 (聚拢): yOffset=1.5px, xOffset=3px, rotation=5deg
-        const yOffset = -index * baseYOffset * (1 - tightness * 0.5);
-        const xOffset = Math.sin(spiralAngle) * baseXOffset * (1 - tightness * 0.7);
-        const rotation = spiralAngle * baseRotation * (1 - tightness * 0.75);
+    stackCards.forEach((cardDiv, i) => {
+        const { angle, rScale, selfRot } = state.stackSlots[i];
+        const r = spread * rScale;
 
-        cardDiv.style.transform = `translateY(${yOffset}px) translateX(${xOffset}px) rotateZ(${rotation}deg)`;
+        const x = Math.cos(angle) * rx * r;
+        const y = Math.sin(angle) * ry * r;
+        const rot = selfRot * spread;
+
+        // 堆叠偏移（聚拢时有深度层次）
+        const stackY = (cardCount - 1 - i) * 1.5 * (1 - spread);
+
+        cardDiv.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y + stackY}px)) rotate(${rot}deg)`;
+    });
+}
+
+/**
+ * 更新洗牌进度显示
+ * @param {number} progress - 进度值 (0-100)
+ */
+function updateShuffleProgress(progress) {
+    if (elements.progressText) {
+        elements.progressText.textContent = Math.round(progress) + '%';
+    }
+
+    // 更新进度环
+    if (elements.circleProgress) {
+        const ring = elements.circleProgress.querySelector('.progress-ring');
+        if (ring) {
+            // stroke-dasharray 计算：2 * PI * radius
+            const circumference = 2 * Math.PI * 28; // 假设半径28px
+            ring.style.strokeDashoffset = circumference * (1 - progress / 100);
+        }
+    }
+}
+
+/**
+ * 创建8角星SVG图案
+ */
+function createStarSVG() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '-24 -24 48 48');
+    svg.style.cssText = 'position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:44px;height:44px;opacity:.55;filter:drop-shadow(0 0 6px rgba(212,175,55,.8));';
+
+    // 四个菱形瓣
+    const pts = [
+        '0,-20 3,-3 0,20 -3,-3',   // 垂直
+        '-20,0 -3,-3 20,0 3,3',    // 水平
+        '-14,-14 -2,-2 14,14 2,2', // 对角
+        '14,-14 2,-2 -14,14 -2,2'  // 反对角
+    ];
+    pts.forEach(p => {
+        const poly = document.createElementNS(ns, 'polygon');
+        poly.setAttribute('points', p);
+        poly.setAttribute('fill', '#F0C96A');
+        svg.appendChild(poly);
     });
 
-    // console.log('[牌堆紧凑度] 更新完成，tightness:', tightness);
+    // 中心点
+    const c = document.createElementNS(ns, 'circle');
+    c.setAttribute('r', '2.5');
+    c.setAttribute('fill', '#fff');
+    c.setAttribute('opacity', '.9');
+    svg.appendChild(c);
+
+    return svg;
 }
 
 /**
@@ -1356,28 +1780,21 @@ function createCardStack() {
     // 为每张牌创建螺旋堆叠效果
     state.ringCards.forEach((card, index) => {
         const cardDiv = document.createElement('div');
-        cardDiv.className = 'card-stack-item';
+        cardDiv.className = 'card-stack-item' + (index === CONFIG.cardCount - 1 ? ' top' : '');
         cardDiv.dataset.index = index;
         cardDiv.dataset.cardId = card.id;
 
         // 螺旋偏移：每张牌在Y轴上有轻微高度差，并在水平方向有轻微偏移
-        const spiralAngle = (index / CONFIG.cardCount) * Math.PI * 4; // 两圈螺旋
-        const yOffset = -index * 2; // 垂直堆叠
-        const xOffset = Math.sin(spiralAngle) * 5; // 水平轻微偏移
-        const rotation = spiralAngle * 10; // 螺旋旋转
+        const spiralAngle = (index / CONFIG.cardCount) * Math.PI * 4;
+        const yOffset = -index * 1.5;
+        const xOffset = Math.sin(spiralAngle) * 5;
+        const rotation = spiralAngle * 10;
 
         cardDiv.style.transform = `translateY(${yOffset}px) translateX(${xOffset}px) rotateZ(${rotation}deg)`;
         cardDiv.style.zIndex = CONFIG.cardCount - index;
 
-        // 添加卡牌背面图片
-        const backImg = document.createElement('img');
-        backImg.src = getCardBackImage(index);
-        backImg.alt = 'Card Back';
-        backImg.onerror = () => {
-            cardDiv.classList.add('fallback');
-            cardDiv.innerHTML = `<span>${index + 1}</span>`;
-        };
-        cardDiv.appendChild(backImg);
+        // 添加星形图案（替代图片）
+        cardDiv.appendChild(createStarSVG());
 
         stackContainer.appendChild(cardDiv);
     });
@@ -1428,6 +1845,9 @@ function scatterCards() {
 function transitionToSelectionPage() {
     console.log('[牌堆页] 过渡到选牌页');
 
+    // 设置选牌状态
+    state.stackPhase = 'selecting';
+
     // 隐藏牌堆页 - 需要移除 active 类
     elements.stackPage.classList.remove('active');
     elements.stackPage.classList.add('hidden');
@@ -1450,7 +1870,7 @@ function transitionToSelectionPage() {
     initControlButtons();
     initParticleCanvas();
 
-    console.log('[选牌页] 已激活');
+    console.log('[选牌页] 已激活，stackPhase:', state.stackPhase);
 }
 
 /**

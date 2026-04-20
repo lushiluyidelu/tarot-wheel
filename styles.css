@@ -1060,12 +1060,15 @@ body {
 
 /* 螺旋牌堆 */
 .card-stack {
-    position: relative;
-    width: 120px;
-    height: 200px;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 150px;
+    height: 250px;
     z-index: 10;
     transform-style: preserve-3d;
-    animation: stackFloat 3s ease-in-out infinite, stackRotate 8s linear infinite;
+    animation: stackFloat 3s ease-in-out infinite;
 }
 
 @keyframes stackFloat {
@@ -1080,15 +1083,54 @@ body {
 
 .card-stack-item {
     position: absolute;
+    top: 50%;
+    left: 50%;
+    margin-left: calc(-1 * var(--card-width) / 2);
+    margin-top: calc(-1 * var(--card-height) / 2);
     width: var(--card-width);
     height: var(--card-height);
-    border-radius: 10px;
-    border: 2px solid rgba(212, 175, 55, 0.6);
-    background: linear-gradient(135deg, #2a1a4a, #1a0a2e);
+    border-radius: 9px;
+    background: linear-gradient(155deg, #1A164A 0%, #0B0924 100%);
+    border: 1px solid rgba(212, 175, 55, 0.28);
+    box-shadow: 0 0 0 1px rgba(212, 175, 55, 0.08),
+                0 4px 18px rgba(0, 0, 0, 0.7),
+                inset 0 0 20px rgba(212, 175, 55, 0.04);
     backface-visibility: hidden;
-    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
-    /* 紧凑度过渡动画 */
-    transition: transform 0.3s ease;
+    will-change: transform;
+    transition: transform 0.15s ease-out;
+}
+
+.card-stack-item::before {
+    content: '';
+    position: absolute;
+    inset: 5px;
+    border: 1px solid rgba(212, 175, 55, 0.16);
+    border-radius: 5px;
+    pointer-events: none;
+}
+
+/* 顶部牌更亮 */
+.card-stack-item.top {
+    border-color: rgba(212, 175, 55, 0.5);
+    box-shadow: 0 0 0 1px rgba(212, 175, 55, 0.25),
+                0 0 30px rgba(212, 175, 55, 0.22),
+                0 8px 30px rgba(0, 0, 0, 0.8),
+                inset 0 0 30px rgba(212, 175, 55, 0.07);
+}
+
+.card-stack-item.top svg {
+    opacity: 0.75;
+}
+
+.card-stack-item svg {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 44px;
+    height: 44px;
+    opacity: 0.55;
+    filter: drop-shadow(0 0 6px rgba(212, 175, 55, 0.8));
 }
 
 .card-stack-item img {
@@ -1102,8 +1144,18 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--gold-primary);
+    color: rgba(212, 175, 55, 0.55);
     font-size: 12px;
+}
+
+/* 激活效果 - 柔和呼吸 */
+.card-stack-item.activated {
+    animation: stackBreathe 3.2s ease-in-out infinite;
+}
+
+@keyframes stackBreathe {
+    0%, 100% { opacity: 0.85; }
+    50% { opacity: 1; }
 }
 
 /* 提示文字 */
@@ -1226,4 +1278,48 @@ body {
     100% {
         filter: blur(0);
     }
+}
+
+/* ===== 卡牌高亮样式 ===== */
+.tarot-card.highlighted {
+    border: 2px solid var(--gold-primary);
+    box-shadow: 0 0 15px rgba(212, 175, 55, 0.6),
+                0 0 30px rgba(212, 175, 55, 0.3);
+    transform: translateX(var(--ring-x)) translateY(var(--ring-y)) translateZ(var(--ring-z)) rotateY(var(--rotate-y)) scale(1.1);
+    opacity: 1;
+    transition: transform 0.3s ease, opacity 0.3s ease, box-shadow 0.3s ease;
+}
+
+/* 抓取准备状态 - 更强的发光效果 */
+.tarot-card.grab-ready {
+    border: 3px solid var(--gold-primary);
+    box-shadow: 0 0 25px rgba(212, 175, 55, 0.8),
+                0 0 50px rgba(212, 175, 55, 0.5),
+                0 0 75px rgba(212, 175, 55, 0.3);
+    transform: translateX(var(--ring-x)) translateY(var(--ring-y)) translateZ(var(--ring-z)) rotateY(var(--rotate-y)) scale(1.2);
+    animation: grabReadyPulse 0.5s ease-in-out infinite;
+}
+
+@keyframes grabReadyPulse {
+    0%, 100% {
+        box-shadow: 0 0 25px rgba(212, 175, 55, 0.8), 0 0 50px rgba(212, 175, 55, 0.5);
+    }
+    50% {
+        box-shadow: 0 0 35px rgba(212, 175, 55, 1), 0 0 60px rgba(212, 175, 55, 0.7);
+    }
+}
+
+/* 洗牌完成粒子效果 */
+.shuffle-particle {
+    position: fixed;
+    border-radius: 50%;
+    background: var(--gold-light);
+    pointer-events: none;
+    z-index: 100;
+}
+
+/* 牌堆变形过渡 */
+.card-stack-item.morphing {
+    transition: transform 1.2s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+                opacity 0.6s ease;
 }

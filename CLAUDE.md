@@ -22,12 +22,12 @@ No build step required - this is a pure frontend project with static HTML/CSS/JS
 ### Page Flow (仪式感增强版)
 
 ```
-开场页 → 牌堆页(画圈散牌) → 选牌页(手势选牌) → 过渡页 → 解读页
+开场页 → 牌堆页(画圈激活→手势洗牌→自动展开) → 选牌页(手势选牌) → 过渡页 → 解读页
 ```
 
 - **Intro Page** (`#intro-overlay`): 星辰汇聚动画，点击"开始占卜"
-- **Stack Page** (`#stack-page`): 28张牌螺旋堆叠，手势画圈召唤命运之牌
-- **Selection Page** (`#selection-page`): 3D环形布局，手势控制旋转和选牌
+- **Stack Page** (`#stack-page`): 28张牌螺旋堆叠，画圈激活 → 手势洗牌(聚拢/散开) → 自动环形展开
+- **Selection Page** (`#selection-page`): 3D环形布局，手势控制旋转和抓取选牌
 - **Transition Page** (`#transition-overlay`): 粒子扩散神秘过渡
 - **Reading Page** (`#reading-page`): 卡牌依次呈现，命运解读
 
@@ -67,22 +67,33 @@ No build step required - this is a pure frontend project with static HTML/CSS/JS
 
 ### Gesture Recognition (gesture.js)
 
-**牌堆页:**
-- 食指画圈 → 金色轨迹绘制 → 进度检测 → 散牌触发
-- 检测算法: 闭合度 + 轨迹长度综合判断
+**牌堆页激活:**
+- 食指画圈检测（不显示轨迹）→ 闭合后触发激活
+- 检测算法: 点闭合距离 + 平均半径判断
+
+**牌堆页洗牌:**
+- **手靠近** (bounding box 大) → 牌堆聚拢 (spread=0)
+- **手远离** (bounding box 小) → 牌堆散开 (spread=1)
+- 洗牌进度累积，满 10 秒触发自动展开
+- 每次散开触发金色粒子散射
+- `shuffleLoop` 使用 lerp 平滑 (lerpK=0.18)
+
+**牌堆页→选牌页过渡:**
+- `morphStackToRing()` 直接变形动画 (1.2s)
+- 卡牌从螺旋堆叠位置平滑过渡到环形布局
 
 **选牌页:**
-- **握拳移动** = 控制卡牌环旋转 (灵敏度 80)
+- **张开/握拳左右滑动** = 控制卡牌环旋转 (灵敏度 80)
 - **张开手掌 + 保持1.4s** = 选中聚焦卡牌
 - **惯性动画**: 手势停止后继续滑动，衰减系数 0.95，约滑半圈
 - **自动吸附**: 惯性结束后吸附到最近卡牌
 
-### Circle Trail Canvas
+### State Machine
 
-`#circle-trail-canvas` 在牌堆页绘制画圈轨迹：
-- 金色线条实时跟随手指移动
-- 轨迹点保留最近50个
-- 进度超过 0.7 触发散牌
+`tarotState.stackPhase` 状态流转:
+```
+idle → activated → shuffling → expanded → selecting
+```
 
 ## Required External Resources
 
@@ -95,9 +106,11 @@ See `images/README.html` for complete naming convention. Cards display fallback 
 ## Key Configuration Points
 
 - `CONFIG` in `app.js`: ring parameters, scatter delay (200ms)
+- `HAND_SIZE_CONFIG` in `app.js`: 洗牌阈值 (far=0.14, near=0.52), 目标时长 10秒, lerpK=0.18
 - `gestureState.gestureHoldTime` in `gesture.js`: 1400ms
 - 灵敏度系数: 80 (在 `analyzeGesture`)
 - 惯性衰减: 0.95 (在 `startGestureInertia`)
+- 洗牌散开幅度: rx=220px, ry=140px
 - CSS variables: `--gold-primary`, `--ring-radius`, `--card-width`
 
 ## OpenSpec Workflow

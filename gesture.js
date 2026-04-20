@@ -52,15 +52,43 @@ const gestureState = {
     circleStartTime: null,      // 画圈开始时间
     lastCirclePoint: null,      // 上一个轨迹点
 
+    // 高亮检测状态
+    lastHighlightTime: null,    // 上次高亮切换时间
+    grabStartTime: null,        // 抓取计时开始时间
+    grabCardIndex: -1,          // 抓取计时对应的卡牌索引
+
     // 当前使用的页面模式
     currentPage: 'stack'        // 'stack' 或 'selection'
 };
 
 // ==================== 牌堆紧凑度控制参数 ====================
-const PALM_SIZE_CONFIG = {
-    min: 0.15,                  // 手远离时的手掌大小（散开状态）
-    max: 0.35,                  // 手靠近时的手掌大小（聚拢状态）
-    default: 0.25               // 默认值（中间状态）
+// 使用 bounding box 大小判断手与摄像头距离
+const HAND_SIZE_CONFIG = {
+    far: 0.14,              // 手远离时（散开）的阈值
+    near: 0.52,             // 手靠近时（聚拢）的阈值
+    goalSeconds: 10,        // 目标洗牌时长（秒）
+    lerpK: 0.18             // lerp 平滑速度
+};
+
+// 洗牌状态
+const shuffleState = {
+    spread: 0,              // 当前散开程度 (0=聚拢, 1=散开)
+    targetSpread: 0,        // 目标散开程度
+    progress: 0,            // 洗牌进度 (0-100)
+    handOn: false,          // 手是否被检测到
+    lastSeen: 0,            // 上次检测到手的时间
+    done: false,            // 是否完成洗牌
+    prevT: 0,               // 上帧时间
+    loopRunning: false      // loop是否运行
+};
+
+// 画圈激活状态（简化版）
+const circleState = {
+    points: [],             // 轨迹点（不显示，只用于计算）
+    lastPoint: null,        // 上一个点
+    totalAngle: 0,          // 累积角度
+    center: null,           // 估算中心
+    completed: false        // 是否完成一圈
 };
 
 // ==================== 手势类型定义 ====================
@@ -411,29 +439,21 @@ function analyzeGesture(landmarks) {
     // 获取食指指尖位置（用于画圈）
     const indexTip = landmarks[8];
 
-    // 检查是否在牌堆页（需要画圈检测）
+    // 检查是否在牌堆页（需要画圈检测 + 洗牌控制）
     const tarotState = window.tarotState;
     if (tarotState && tarotState.stackPageActive && !tarotState.cardsScattered) {
-        // 牌堆页：检测画圈手势 + 紧凑度控制
+        // 牌堆页：根据阶段决定交互
 
-        // 先检测手掌是否张开（用于紧凑度控制）
-        const isOpenForTightness = detectOpenHand(landmarks);
-
-        if (isOpenForTightness) {
-            // 张开手掌：计算紧凑度
-            const palmSize = calculatePalmSize(landmarks);
-            const tightness = calculateTightness(palmSize);
-
-            console.log('[牌堆紧凑度] palmSize:', palmSize.toFixed(3), 'tightness:', tightness.toFixed(2));
-
-            // 调用更新函数
-            if (window.updateStackTightness) {
-                window.updateStackTightness(tightness);
-            }
+        // 未激活状态：简单画圈检测（不显示轨迹）
+        if (tarotState.stackPhase === 'idle') {
+            detectSimpleCircle(indexTip);
         }
 
-        // 画圈检测继续进行（不影响紧凑度）
-        detectCircleGesture(indexTip);
+        // 洗牌阶段：响应聚拢/散开
+        if (tarotState.stackPhase === 'activated' || tarotState.stackPhase === 'shuffling') {
+            updateShuffleFromHand(landmarks);
+        }
+
         return;
     }
 
@@ -442,11 +462,13 @@ function analyzeGesture(landmarks) {
     const isOpen = detectOpenHand(landmarks);
     const gestureType = isOpen ? GESTURE_TYPES.OPEN_HAND : GESTURE_TYPES.CLOSED_HAND;
 
-    // 计算手掌移动（用于控制旋转）
-    if (gestureState.lastHandX !== null && !isOpen) {
+    console.log('[选牌页手势] stackPhase:', tarotState?.stackPhase, 'isOpen:', isOpen);
+
+    // 计算手掌移动（用于控制旋转）- 张开和握拳都可以旋转
+    if (gestureState.lastHandX !== null) {
         const deltaX = palmCenterX - gestureState.lastHandX;
 
-        // 降低灵敏度系数，让旋转更平滑（原150改为80）
+        // 降低灵敏度系数，让旋转更平滑
         const velocity = -deltaX * 80;
 
         // 触发阈值
@@ -457,8 +479,198 @@ function analyzeGesture(landmarks) {
     // 每次都更新lastHandX
     gestureState.lastHandX = palmCenterX;
 
-    // 处理手势状态变化
+    // 卡牌高亮检测（基于手掌位置）- 仅张开手掌时高亮
+    if (tarotState && (tarotState.stackPhase === 'expanded' || tarotState.stackPhase === 'selecting')) {
+        if (isOpen) {
+            highlightCardFromHandPosition(palmCenterX, landmarks);
+
+            // 抓取选牌逻辑
+            handleGrabSelection(isOpen, landmarks, palmCenterX, palmCenterY);
+        }
+    } else {
+        console.log('[选牌页手势] 条件不满足:', tarotState?.stackPhase);
+    }
+
+    // 处理手势状态变化（选牌触发）
     handleGestureStateChange(gestureType, landmarks);
+}
+
+/**
+ * 根据手掌位置高亮卡牌
+ */
+function highlightCardFromHandPosition(palmCenterX, landmarks) {
+    const tarotState = window.tarotState;
+    const elements = window.elements;
+
+    if (!elements || !elements.cardRing) {
+        console.log('[高亮] elements.cardRing 不存在');
+        return;
+    }
+
+    const cards = elements.cardRing.querySelectorAll('.tarot-card');
+    if (cards.length === 0) {
+        console.log('[高亮] 没有卡牌');
+        return;
+    }
+
+    // 将手掌X位置映射到卡牌索引
+    // palmCenterX: 0 = 左边, 0.5 = 中间, 1 = 右边
+    const cardCount = cards.length;
+
+    // 计算目标索引：左边对应索引0，右边对应索引cardCount-1
+    // 但环形布局是反向的，所以需要调整
+    const targetIndex = Math.round((1 - palmCenterX) * (cardCount - 1));
+    const clampedIndex = Math.max(0, Math.min(cardCount - 1, targetIndex));
+
+    // 高亮切换延迟（300ms）
+    const now = Date.now();
+    if (gestureState.lastHighlightTime && (now - gestureState.lastHighlightTime) < 300) {
+        return;
+    }
+
+    // 只有当高亮目标改变时才更新
+    if (tarotState.highlightedCardIndex !== clampedIndex) {
+        // 移除旧的高亮
+        if (tarotState.highlightedCardIndex >= 0) {
+            cards[tarotState.highlightedCardIndex].classList.remove('highlighted');
+        }
+
+        // 添加新的高亮
+        cards[clampedIndex].classList.add('highlighted');
+        tarotState.highlightedCardIndex = clampedIndex;
+        gestureState.lastHighlightTime = now;
+
+        console.log('[高亮] 卡牌索引:', clampedIndex, '手掌X:', palmCenterX.toFixed(2));
+    }
+}
+
+/**
+ * 处理抓取选牌逻辑
+ */
+function handleGrabSelection(isOpen, landmarks, palmCenterX, palmCenterY) {
+    const tarotState = window.tarotState;
+    const now = Date.now();
+
+    if (!tarotState) return;
+
+    // 只有在有高亮牌时才处理
+    if (tarotState.highlightedCardIndex < 0) {
+        console.log('[抓取] 无高亮牌');
+        return;
+    }
+
+    // 计算手部大小判断是否靠近
+    const xs = landmarks.map(p => p.x);
+    const ys = landmarks.map(p => p.y);
+    const handSize = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const isNear = handSize > 0.25;
+
+    console.log('[抓取] 高亮牌:', tarotState.highlightedCardIndex, 'isOpen:', isOpen, 'handSize:', handSize.toFixed(3), 'isNear:', isNear);
+
+    // 状态机：
+    // 1. 张开手掌 + 靠近高亮牌 → 开始计时
+    // 2. 持续0.5秒 → 进入抓取准备状态
+    // 3. 抓取准备 + 握拳 → 触发选牌
+
+    if (isOpen && isNear) {
+        // 张开手掌且靠近高亮牌
+        if (!tarotState.grabReady) {
+            // 开始计时
+            if (!gestureState.grabStartTime) {
+                gestureState.grabStartTime = now;
+                gestureState.grabCardIndex = tarotState.highlightedCardIndex;
+                updateGestureIndicator('靠近牌 - 保持以准备抓取', true);
+                console.log('[抓取] 开始计时，索引:', tarotState.highlightedCardIndex);
+            } else if (gestureState.grabCardIndex === tarotState.highlightedCardIndex) {
+                // 检查持续时间
+                const elapsed = now - gestureState.grabStartTime;
+                console.log('[抓取] 计时中:', elapsed.toFixed(0), 'ms');
+                if (elapsed >= 500) {
+                    // 进入抓取准备状态
+                    tarotState.grabReady = true;
+                    tarotState.grabReadyStartTime = now;
+                    tarotState.grabReadyCardIndex = tarotState.highlightedCardIndex;
+
+                    // 添加抓取准备视觉效果
+                    const elements = window.elements;
+                    if (elements && elements.cardRing) {
+                        const cards = elements.cardRing.querySelectorAll('.tarot-card');
+                        if (cards[tarotState.highlightedCardIndex]) {
+                            cards[tarotState.highlightedCardIndex].classList.add('grab-ready');
+                        }
+                    }
+
+                    updateGestureIndicator('抓取准备 - 握拳选牌', true);
+                    console.log('[抓取] 进入抓取准备状态');
+                }
+            }
+        }
+    } else {
+        // 手掌离开或握拳
+        if (!tarotState.grabReady) {
+            // 取消计时
+            gestureState.grabStartTime = null;
+            gestureState.grabCardIndex = -1;
+        }
+
+        // 如果在抓取准备状态且握拳 → 触发选牌
+        if (tarotState.grabReady && !isOpen) {
+            console.log('[抓取] 握拳触发选牌');
+            triggerGrabSelection();
+        } else if (tarotState.grabReady && !isNear) {
+            // 手离开，取消抓取准备
+            console.log('[抓取] 手离开，取消抓取准备');
+            cancelGrabReady();
+        }
+    }
+}
+
+/**
+ * 触发抓取选牌
+ */
+function triggerGrabSelection() {
+    const tarotState = window.tarotState;
+    const elements = window.elements;
+
+    if (!tarotState || !elements) return;
+
+    const selectedIndex = tarotState.grabReadyCardIndex;
+    if (selectedIndex < 0) return;
+
+    console.log('[抓取] 触发选牌，索引:', selectedIndex);
+
+    // 清除抓取准备状态
+    cancelGrabReady();
+
+    // 调用选牌函数
+    if (window.selectCardByIndex) {
+        window.selectCardByIndex(selectedIndex);
+    }
+}
+
+/**
+ * 取消抓取准备状态
+ */
+function cancelGrabReady() {
+    const tarotState = window.tarotState;
+    const elements = window.elements;
+
+    if (tarotState) {
+        tarotState.grabReady = false;
+        tarotState.grabReadyStartTime = null;
+        tarotState.grabReadyCardIndex = -1;
+    }
+
+    gestureState.grabStartTime = null;
+    gestureState.grabCardIndex = -1;
+
+    // 移除抓取准备视觉效果
+    if (elements && elements.cardRing) {
+        const cards = elements.cardRing.querySelectorAll('.tarot-card');
+        cards.forEach(card => card.classList.remove('grab-ready'));
+    }
+
+    updateGestureIndicator('已取消抓取');
 }
 
 /**
@@ -594,6 +806,7 @@ function handleNoHandDetected() {
 // ==================== 画圈手势检测 ====================
 /**
  * 检测画圈手势
+ * 根据牌堆阶段决定触发激活还是散牌
  */
 function detectCircleGesture(indexTip) {
     const canvas = gestureState.circleTrailCanvas;
@@ -640,12 +853,28 @@ function detectCircleGesture(indexTip) {
         window.updateCircleProgress(circleProgress);
     }
 
-    // 如果画圈完成（进度>0.7），触发散牌
-    if (circleProgress > 0.7 && window.tarotState && !window.tarotState.circleComplete) {
-        console.log('[画圈检测] 画圈完成，进度:', circleProgress);
-        if (window.triggerCircleComplete) {
-            window.triggerCircleComplete();
+    // 获取圆圈半径
+    const avgRadius = getEstimatedCircleRadius();
+    const tarotState = window.tarotState;
+
+    // 根据牌堆阶段决定触发行为
+    if (circleProgress > 0.6 && tarotState) {
+        if (tarotState.stackPhase === 'idle') {
+            // 未激活状态：小圈触发激活（半径小于200px）
+            if (avgRadius < 200) {
+                console.log('[画圈检测] 激活牌堆，进度:', circleProgress.toFixed(2), '半径:', avgRadius.toFixed(0));
+                if (window.activateStack) {
+                    window.activateStack();
+                    // 清除轨迹
+                    gestureState.circleTrailPoints = [];
+                    clearCircleTrail();
+                }
+            } else {
+                console.log('[画圈检测] 圈太大，未触发激活，半径:', avgRadius.toFixed(0));
+            }
         }
+        // 激活/洗牌状态：不触发散牌（洗牌满2次后自动展开）
+        // expanded/selecting 状态：不响应画圈
     }
 }
 
@@ -726,8 +955,8 @@ function clearCircleTrail() {
 function calculateCircleProgress() {
     const points = gestureState.circleTrailPoints;
 
-    if (points.length < 15) {
-        console.log('[画圈] 轨迹点不足:', points.length);
+    if (points.length < 10) {
+        // console.log('[画圈] 轨迹点不足:', points.length);
         return 0;
     }
 
@@ -758,17 +987,17 @@ function calculateCircleProgress() {
     );
     const avgRadius = distances.reduce((a, b) => a + b, 0) / distances.length;
 
-    // 闭合度：起点终点距离应该小于平均半径的1.5倍
-    const closeness = Math.max(0, 1 - closeDistance / (avgRadius * 1.5));
+    // 闭合度：起点终点距离应该小于平均半径的2倍
+    const closeness = Math.max(0, 1 - closeDistance / (avgRadius * 2));
 
     // 轨迹长度检查：至少画了半圈以上（轨迹长度 > π * avgRadius）
     const lengthRatio = Math.min(1, totalLength / (Math.PI * avgRadius * 2));
-    const lengthProgress = lengthRatio > 0.5 ? 1 : lengthRatio * 2;
+    const lengthProgress = lengthRatio > 0.4 ? 1 : lengthRatio * 2.5;
 
     // 综合进度 = 闭合度 * 长度进度
     const progress = closeness * lengthProgress;
 
-    console.log('[画圈] 轨迹点:', points.length, '长度:', totalLength, '闭合距离:', closeDistance, '平均半径:', avgRadius, '闭合度:', closeness, '进度:', progress);
+    console.log('[画圈] 点数:', points.length, '半径:', avgRadius.toFixed(0), '闭合距:', closeDistance.toFixed(0), '进度:', progress.toFixed(2));
 
     return progress;
 }
@@ -805,37 +1034,183 @@ function getEstimatedCircleRadius() {
     return distances.reduce((a, b) => a + b, 0) / distances.length;
 }
 
-// ==================== 牌堆紧凑度计算 ====================
+// ==================== 简化画圈检测 ====================
 /**
- * 计算手掌大小（作为手与摄像头距离的近似值）
- * 使用 wrist[0] 到 middleMcp[9] 的距离
+ * 简化版画圈检测（不显示轨迹，只检测是否画完一圈）
  */
-function calculatePalmSize(landmarks) {
-    const wrist = landmarks[0];
-    const middleMcp = landmarks[9];
+function detectSimpleCircle(indexTip) {
+    const canvas = gestureState.circleTrailCanvas;
+    if (!canvas) return;
 
-    // 计算欧氏距离
-    const distance = Math.sqrt(
-        Math.pow(wrist.x - middleMcp.x, 2) +
-        Math.pow(wrist.y - middleMcp.y, 2)
-    );
+    // 转换为屏幕坐标（镜像）
+    const screenX = (1 - indexTip.x) * canvas.width;
+    const screenY = indexTip.y * canvas.height;
 
-    return distance;
+    const point = { x: screenX, y: screenY, time: Date.now() };
+
+    // 过滤过近的点
+    if (circleState.lastPoint) {
+        const dist = Math.sqrt(
+            Math.pow(point.x - circleState.lastPoint.x, 2) +
+            Math.pow(point.y - circleState.lastPoint.y, 2)
+        );
+        if (dist < 15) return; // 至少移动15px
+    }
+
+    circleState.points.push(point);
+    circleState.lastPoint = point;
+
+    // 保留最近20个点
+    if (circleState.points.length > 20) {
+        circleState.points.shift();
+    }
+
+    // 检测是否画完一圈：起点终点距离 < 平均半径的1.5倍
+    if (circleState.points.length >= 15) {
+        const startPoint = circleState.points[0];
+        const endPoint = circleState.points[circleState.points.length - 1];
+        const closeDistance = Math.sqrt(
+            Math.pow(endPoint.x - startPoint.x, 2) +
+            Math.pow(endPoint.y - startPoint.y, 2)
+        );
+
+        // 计算中心
+        const avgX = circleState.points.reduce((a, p) => a + p.x, 0) / circleState.points.length;
+        const avgY = circleState.points.reduce((a, p) => a + p.y, 0) / circleState.points.length;
+        circleState.center = { x: avgX, y: avgY };
+
+        // 平均半径
+        const avgRadius = circleState.points.reduce((a, p) =>
+            a + Math.sqrt(Math.pow(p.x - avgX, 2) + Math.pow(p.y - avgY, 2)), 0
+        ) / circleState.points.length;
+
+        // 检查闭合
+        if (closeDistance < avgRadius * 1.5 && avgRadius < 200) {
+            console.log('[画圈] 激活牌堆，半径:', avgRadius.toFixed(0));
+            if (window.activateStack) {
+                window.activateStack();
+                // 清除状态
+                circleState.points = [];
+                circleState.lastPoint = null;
+                circleState.completed = true;
+            }
+        }
+    }
+}
+
+// ==================== 洗牌控制（参考 tarot-shuffle-orbit） ====================
+/**
+ * 从手部数据更新洗牌状态
+ */
+function updateShuffleFromHand(landmarks) {
+    const { far, near } = HAND_SIZE_CONFIG;
+    const now = Date.now();
+
+    // 记录手被检测到
+    shuffleState.handOn = true;
+    shuffleState.lastSeen = now;
+
+    // 更新状态为 shuffling
+    const tarotState = window.tarotState;
+    if (tarotState && tarotState.stackPhase === 'activated') {
+        tarotState.stackPhase = 'shuffling';
+        // 启动洗牌 loop
+        if (!shuffleState.loopRunning) {
+            shuffleState.prevT = performance.now();
+            shuffleState.loopRunning = true;
+            requestAnimationFrame(shuffleLoop);
+        }
+    }
+
+    // 计算手部 bounding box 大小
+    const xs = landmarks.map(p => p.x);
+    const ys = landmarks.map(p => p.y);
+    const bboxW = Math.max(...xs) - Math.min(...xs);
+    const bboxH = Math.max(...ys) - Math.min(...ys);
+    const size = Math.max(bboxW, bboxH);
+
+    // 映射到散开程度：手大(靠近) → 聚拢(0)，手小(远离) → 散开(1)
+    const raw = (size - far) / (near - far);
+    const ratio = Math.max(0, Math.min(1, raw));
+    shuffleState.targetSpread = 1 - Math.pow(ratio, 0.55);
+
+    console.log('[洗牌] size:', size.toFixed(3), 'target:', shuffleState.targetSpread.toFixed(2));
 }
 
 /**
- * 将手掌大小映射到紧凑度值 (0-1)
- * palmSize 范围: 0.15 (远) ~ 0.35 (近)
- * tightness 范围: 0 (散开) ~ 1 (聚拢)
+ * 洗牌动画循环（参考 tarot-shuffle-orbit 的 loop）
  */
-function calculateTightness(palmSize) {
-    const { min, max } = PALM_SIZE_CONFIG;
+function shuffleLoop(now) {
+    if (!shuffleState.loopRunning) return;
 
-    // 线性映射 + clamp
-    const tightness = (palmSize - min) / (max - min);
+    const { lerpK, goalSeconds } = HAND_SIZE_CONFIG;
+    const dt = Math.min((now - shuffleState.prevT) / 1000, 0.1);
+    shuffleState.prevT = now;
 
-    // 限制范围 [0, 1]
-    return Math.max(0, Math.min(1, tightness));
+    // 记录上一帧的 spread
+    const prevSpread = shuffleState.spread;
+
+    // Lerp 平滑过渡
+    shuffleState.spread += (shuffleState.targetSpread - shuffleState.spread) * (1 - Math.pow(1 - lerpK, dt * 60));
+
+    // 检测散开动作（spread 变大）时触发粒子
+    if (shuffleState.spread - prevSpread > 0.02 && shuffleState.spread > 0.3) {
+        if (window.burstShuffleParticles) {
+            window.burstShuffleParticles(Math.floor((shuffleState.spread - prevSpread) * 50) + 3);
+        }
+    }
+
+    // 更新牌堆布局
+    if (window.updateStackSpread) {
+        window.updateStackSpread(shuffleState.spread);
+    }
+
+    // 累积进度（散开时更快）
+    if (shuffleState.handOn && !shuffleState.done) {
+        const rate = 0.4 + shuffleState.spread * 2.4;
+        shuffleState.progress = Math.min(shuffleState.progress + (dt / goalSeconds) * rate * 100, 100);
+
+        // 更新进度显示
+        if (window.updateShuffleProgress) {
+            window.updateShuffleProgress(shuffleState.progress);
+        }
+
+        // 检查完成
+        if (shuffleState.progress >= 100) {
+            shuffleState.done = true;
+            shuffleState.loopRunning = false;
+            if (window.triggerExpand) {
+                window.triggerExpand();
+            }
+        }
+    }
+
+    // 手消失800ms后重置
+    if (shuffleState.handOn && Date.now() - shuffleState.lastSeen > 800) {
+        shuffleState.handOn = false;
+        shuffleState.targetSpread = 0;
+    }
+
+    requestAnimationFrame(shuffleLoop);
+}
+
+/**
+ * 停止洗牌动画循环
+ */
+function stopShuffleLoop() {
+    shuffleState.loopRunning = false;
+}
+
+/**
+ * 设置洗牌目标值（用于动画效果）
+ */
+function setShuffleTarget(target) {
+    shuffleState.targetSpread = target;
+    if (!shuffleState.loopRunning) {
+        shuffleState.prevT = performance.now();
+        shuffleState.loopRunning = true;
+        requestAnimationFrame(shuffleLoop);
+    }
 }
 
 // ==================== 手势动作处理 ====================
@@ -983,10 +1358,7 @@ function showGestureError(message) {
 
 // ==================== 页面加载后初始化 ====================
 document.addEventListener('DOMContentLoaded', () => {
-    // 等待其他模块加载完成后初始化手势模块
-    setTimeout(() => {
-        initGestureModule();
-    }, 500);
+    initGestureModule();
 });
 
 // ==================== 导出函数供外部调用 ====================
@@ -1000,5 +1372,8 @@ window.gestureModule = {
     getCircleProgress: calculateCircleProgress,
     // 牌堆页专用
     enableForStackPage: enableGestureForStackPage,
-    switchToSelectionPage: switchToSelectionPageElements
+    switchToSelectionPage: switchToSelectionPageElements,
+    // 洗牌控制
+    setShuffleTarget: setShuffleTarget,
+    stopShuffleLoop: stopShuffleLoop
 };
