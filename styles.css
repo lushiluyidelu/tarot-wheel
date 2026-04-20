@@ -1,0 +1,1229 @@
+/*
+================================================================================
+【重要提示】本项目需用户自行下载塔罗牌图片资源，图片路径要求：
+- 卡牌背面图：/images/back/back1.png ~ /images/back/back7.png（至少7张循环使用）
+- 卡牌正面图：/images/front/[卡牌id].png
+  例如：/images/front/00-TheFool.png、/images/front/Cups-01.png
+
+所有图片路径仅为示例，需用户根据实际文件结构调整
+================================================================================
+*/
+
+/* ===== 全局重置与变量 ===== */
+:root {
+    --gold-primary: #d4af37;
+    --gold-light: #f4e4a6;
+    --gold-dark: #8b6914;
+    --purple-dark: #1a0a2e;
+    --purple-deep: #0d0518;
+    --purple-mid: #2d1b4e;
+    --card-width: 110px;
+    --card-height: 187px;
+    --ring-radius: 580px;
+    --ring-tilt: -17deg;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: 'Georgia', 'Times New Roman', serif;
+    background: linear-gradient(135deg, var(--purple-deep) 0%, var(--purple-dark) 50%, #16082a 100%);
+    min-height: 100vh;
+    overflow: hidden;
+    color: var(--gold-light);
+}
+
+/* ===== 页面切换 ===== */
+.page {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    transition: opacity 0.5s ease;
+}
+
+.page.active {
+    display: block;
+    opacity: 1;
+}
+
+/* ===== 背景粒子画布 ===== */
+#particle-canvas,
+#reading-particle-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    pointer-events: none;
+}
+
+/* ===== 魔法阵 ===== */
+.magic-circle-container {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 1;
+    pointer-events: none;
+    animation: rotateMagic 60s linear infinite;
+}
+
+.reading-magic {
+    opacity: 0.3;
+    transform: translate(-50%, -50%) scale(1.5);
+}
+
+@keyframes rotateMagic {
+    from { transform: translate(-50%, -50%) rotate(0deg); }
+    to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+.magic-circle {
+    width: 800px;
+    height: 800px;
+    opacity: 0.5;
+}
+
+/* ===== 顶部标题 ===== */
+.header {
+    position: absolute;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    z-index: 100;
+    pointer-events: none;
+}
+
+.main-title {
+    font-size: 2.5rem;
+    font-weight: normal;
+    letter-spacing: 8px;
+    text-shadow: 0 0 20px rgba(212, 175, 55, 0.5),
+                 0 0 40px rgba(212, 175, 55, 0.3);
+    margin-bottom: 10px;
+}
+
+.subtitle {
+    font-size: 1rem;
+    letter-spacing: 4px;
+    opacity: 0.8;
+}
+
+.reading-header {
+    top: 30px;
+}
+
+/* ===== 摄像头容器 ===== */
+.camera-container {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    width: 240px;
+    height: 180px;
+    border-radius: 12px;
+    border: 2px solid var(--gold-primary);
+    background: rgba(26, 10, 46, 0.9);
+    overflow: hidden;
+    z-index: 150;
+    box-shadow: 0 0 30px rgba(212, 175, 55, 0.4);
+}
+
+.camera-container.hidden {
+    display: none;
+}
+
+.camera-video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1); /* 镜像显示 */
+}
+
+.gesture-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    transform: scaleX(-1); /* 镜像显示 */
+}
+
+.gesture-status {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(transparent, rgba(26, 10, 46, 0.9));
+    padding: 20px 10px 8px;
+    text-align: center;
+}
+
+#gesture-indicator {
+    font-size: 12px;
+    color: var(--gold-primary);
+    letter-spacing: 1px;
+}
+
+#gesture-indicator.active {
+    color: var(--gold-light);
+    animation: pulse 1s infinite;
+}
+
+/* ===== 控制按钮 ===== */
+.control-buttons {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    display: flex;
+    gap: 10px;
+    z-index: 100;
+}
+
+.control-btn {
+    width: 50px;
+    height: 50px;
+    background: rgba(45, 27, 78, 0.8);
+    border: 1px solid var(--gold-primary);
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s ease;
+    color: var(--gold-primary);
+}
+
+.control-btn:hover {
+    background: rgba(212, 175, 55, 0.2);
+    transform: scale(1.1);
+    box-shadow: 0 0 20px rgba(212, 175, 55, 0.3);
+}
+
+.control-btn span {
+    font-size: 10px;
+    margin-top: 2px;
+}
+
+.control-btn.active {
+    background: rgba(212, 175, 55, 0.3);
+    box-shadow: 0 0 15px rgba(212, 175, 55, 0.5);
+}
+
+/* ===== 3D卡牌环形容器 ===== */
+#card-ring-container {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 100%;
+    height: 100%;
+    perspective: 1500px;
+    z-index: 10;
+    overflow: hidden;
+}
+
+#card-ring {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform-style: preserve-3d;
+    transform: translate(-50%, -50%) rotateX(var(--ring-tilt));
+    transition: transform 0.1s linear;
+}
+
+/* ===== 单张卡牌 ===== */
+.tarot-card {
+    position: absolute;
+    width: var(--card-width);
+    height: var(--card-height);
+    transform-style: preserve-3d;
+    cursor: pointer;
+}
+
+/* 只有非初始化状态才有过渡动画 */
+.tarot-card.ready {
+    transition: transform 0.3s ease, opacity 0.3s ease, box-shadow 0.3s ease;
+}
+
+.tarot-card .card-face {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    backface-visibility: hidden;
+    border-radius: 10px;
+    border: 2px solid rgba(212, 175, 55, 0.6);
+    box-shadow: 0 0 15px rgba(212, 175, 55, 0.3),
+                inset 0 0 30px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+}
+
+.tarot-card .card-back {
+    background: linear-gradient(135deg, #2a1a4a 0%, #1a0a2e 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.tarot-card .card-back img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.tarot-card .card-front {
+    transform: rotateY(180deg);
+    background: linear-gradient(135deg, #1a0a2e 0%, #2d1b4e 100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.tarot-card .card-front img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.tarot-card.selected .card-face {
+    border-color: var(--gold-light);
+    box-shadow: 0 0 30px rgba(244, 228, 166, 0.6);
+}
+
+.tarot-card.focused {
+    z-index: 100;
+}
+
+.tarot-card.focused .card-face {
+    border-color: var(--gold-light);
+    box-shadow: 0 0 40px rgba(244, 228, 166, 0.8);
+}
+
+/* 卡牌选中后的飞行动画 */
+.tarot-card.flying {
+    transition: all 0.8s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    z-index: 1000;
+}
+
+/* ===== 能量环画布 ===== */
+#energy-ring-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 50;
+}
+
+/* ===== 底部卡槽 ===== */
+.card-slots {
+    position: absolute;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 30px;
+    z-index: 100;
+}
+
+.slot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.slot-label {
+    font-size: 14px;
+    letter-spacing: 2px;
+    color: var(--gold-primary);
+    text-shadow: 0 0 10px rgba(212, 175, 55, 0.5);
+}
+
+.slot-card {
+    width: var(--card-width);
+    height: var(--card-height);
+    border-radius: 10px;
+    border: 2px dashed rgba(212, 175, 55, 0.4);
+    background: rgba(26, 10, 46, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+}
+
+.slot-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+}
+
+.slot-number {
+    font-size: 2rem;
+    color: rgba(212, 175, 55, 0.3);
+}
+
+.slot-card .selected-card-display {
+    width: 100%;
+    height: 100%;
+    position: relative;
+}
+
+.slot-card .selected-card-display img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 8px;
+}
+
+.slot-card .card-name {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.9));
+    padding: 25px 8px 8px;
+    font-size: 11px;
+    text-align: center;
+    color: var(--gold-light);
+}
+
+.slot-card .reversed-badge {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: rgba(139, 0, 0, 0.8);
+    color: #fff;
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+
+/* ===== 长按提示 ===== */
+.hint {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(26, 10, 46, 0.95);
+    border: 2px solid var(--gold-primary);
+    border-radius: 15px;
+    padding: 20px 40px;
+    text-align: center;
+    z-index: 200;
+    box-shadow: 0 0 30px rgba(212, 175, 55, 0.5);
+}
+
+.hint.hidden {
+    display: none;
+}
+
+.hint-progress {
+    width: 200px;
+    height: 4px;
+    background: rgba(212, 175, 55, 0.2);
+    border-radius: 2px;
+    margin-bottom: 15px;
+    overflow: hidden;
+}
+
+.hint-progress::after {
+    content: '';
+    display: block;
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--gold-primary), var(--gold-light));
+    transition: width 0.1s linear;
+}
+
+/* ===== 解读页 ===== */
+#reading-page {
+    overflow-y: auto;
+    padding: 20px;
+    background: linear-gradient(180deg, var(--purple-deep) 0%, var(--purple-dark) 100%);
+}
+
+.selected-cards-display {
+    display: flex;
+    justify-content: center;
+    gap: 40px;
+    margin-top: 100px;
+    margin-bottom: 40px;
+    z-index: 10;
+    position: relative;
+}
+
+.reading-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 15px;
+}
+
+.reading-card .card-image {
+    width: 120px;
+    height: 200px;
+    border-radius: 12px;
+    border: 2px solid var(--gold-primary);
+    box-shadow: 0 0 30px rgba(212, 175, 55, 0.4);
+    overflow: hidden;
+    position: relative;
+}
+
+.reading-card .card-image img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.reading-card .card-image.reversed img {
+    transform: rotate(180deg);
+}
+
+.reading-card .position-label {
+    font-size: 14px;
+    letter-spacing: 3px;
+    color: var(--gold-primary);
+    text-shadow: 0 0 10px rgba(212, 175, 55, 0.5);
+}
+
+.reading-card .card-title {
+    font-size: 16px;
+    color: var(--gold-light);
+    text-align: center;
+    max-width: 150px;
+}
+
+.reading-card .card-title .en-name {
+    font-size: 12px;
+    opacity: 0.7;
+    display: block;
+}
+
+.reading-card .reversed-indicator {
+    background: linear-gradient(135deg, #8b0000, #5c0000);
+    color: #fff;
+    font-size: 11px;
+    padding: 3px 10px;
+    border-radius: 10px;
+    letter-spacing: 2px;
+}
+
+/* ===== 单卡解读区 ===== */
+.card-interpretations {
+    display: flex;
+    flex-direction: column;
+    gap: 25px;
+    max-width: 900px;
+    margin: 0 auto 40px;
+    padding: 0 20px;
+    position: relative;
+    z-index: 10;
+}
+
+.interpretation-item {
+    background: linear-gradient(135deg, rgba(45, 27, 78, 0.8), rgba(26, 10, 46, 0.9));
+    border: 1px solid rgba(212, 175, 55, 0.3);
+    border-radius: 15px;
+    padding: 25px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+}
+
+.interpretation-header {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    margin-bottom: 15px;
+}
+
+.interpretation-header .position {
+    background: linear-gradient(135deg, var(--gold-primary), var(--gold-dark));
+    color: var(--purple-deep);
+    font-weight: bold;
+    padding: 5px 15px;
+    border-radius: 20px;
+    font-size: 12px;
+    letter-spacing: 2px;
+}
+
+.interpretation-header .card-name {
+    font-size: 18px;
+    color: var(--gold-light);
+}
+
+.interpretation-header .card-name small {
+    opacity: 0.7;
+    font-size: 12px;
+    margin-left: 8px;
+}
+
+.interpretation-text {
+    line-height: 1.8;
+    color: rgba(244, 228, 166, 0.85);
+    text-align: justify;
+}
+
+/* ===== 整体解读 ===== */
+.overall-interpretation {
+    max-width: 900px;
+    margin: 0 auto 40px;
+    padding: 0 20px;
+    position: relative;
+    z-index: 10;
+}
+
+.overall-interpretation h3 {
+    text-align: center;
+    font-size: 24px;
+    letter-spacing: 5px;
+    margin-bottom: 20px;
+    color: var(--gold-primary);
+    text-shadow: 0 0 20px rgba(212, 175, 55, 0.5);
+}
+
+.overall-interpretation .overall-text {
+    background: linear-gradient(135deg, rgba(45, 27, 78, 0.6), rgba(26, 10, 46, 0.8));
+    border: 1px solid rgba(212, 175, 55, 0.2);
+    border-radius: 15px;
+    padding: 30px;
+    line-height: 2;
+    color: rgba(244, 228, 166, 0.9);
+    text-align: center;
+    font-size: 16px;
+}
+
+/* ===== 重新占卜按钮 ===== */
+.restart-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: 0 auto 50px;
+    padding: 15px 40px;
+    background: linear-gradient(135deg, rgba(45, 27, 78, 0.8), rgba(26, 10, 46, 0.9));
+    border: 2px solid var(--gold-primary);
+    border-radius: 30px;
+    color: var(--gold-primary);
+    font-size: 16px;
+    letter-spacing: 3px;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    position: relative;
+    z-index: 10;
+}
+
+.restart-button:hover {
+    background: rgba(212, 175, 55, 0.2);
+    box-shadow: 0 0 30px rgba(212, 175, 55, 0.4);
+    transform: scale(1.05);
+}
+
+/* ===== 动画类 ===== */
+@keyframes pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.02); }
+}
+
+@keyframes glow {
+    0%, 100% { box-shadow: 0 0 20px rgba(212, 175, 55, 0.4); }
+    50% { box-shadow: 0 0 40px rgba(212, 175, 55, 0.8); }
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.fade-in {
+    animation: fadeIn 0.6s ease forwards;
+}
+
+/* ===== 响应式设计 ===== */
+@media (max-width: 768px) {
+    :root {
+        --card-width: 80px;
+        --card-height: 136px;
+        --ring-radius: 350px;
+    }
+
+    .main-title {
+        font-size: 1.5rem;
+        letter-spacing: 4px;
+    }
+
+    .subtitle {
+        font-size: 0.8rem;
+    }
+
+    .magic-circle {
+        width: 500px;
+        height: 500px;
+    }
+
+    .card-slots {
+        gap: 15px;
+    }
+
+    .selected-cards-display {
+        gap: 20px;
+        flex-wrap: wrap;
+    }
+
+    .reading-card .card-image {
+        width: 100px;
+        height: 167px;
+    }
+
+    .interpretation-item {
+        padding: 20px 15px;
+    }
+}
+
+@media (max-width: 480px) {
+    :root {
+        --card-width: 70px;
+        --card-height: 119px;
+        --ring-radius: 280px;
+    }
+
+    .card-slots {
+        bottom: 20px;
+        gap: 10px;
+    }
+
+    .control-buttons {
+        top: 10px;
+        right: 10px;
+    }
+
+    .control-btn {
+        width: 40px;
+        height: 40px;
+    }
+
+    .control-btn svg {
+        width: 18px;
+        height: 18px;
+    }
+}
+
+/* ===== 开场遮罩 ===== */
+.intro-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at center, var(--purple-dark) 0%, var(--purple-deep) 100%);
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 1.5s ease, visibility 1.5s ease;
+}
+
+.intro-overlay.hidden {
+    opacity: 0;
+    visibility: hidden;
+}
+
+.intro-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.intro-content {
+    text-align: center;
+    z-index: 10;
+    animation: fadeInUp 2s ease forwards;
+    animation-delay: 1s;
+    opacity: 0;
+}
+
+.intro-title {
+    font-size: 3.5rem;
+    letter-spacing: 12px;
+    color: var(--gold-primary);
+    text-shadow: 0 0 30px rgba(212, 175, 55, 0.8),
+                 0 0 60px rgba(212, 175, 55, 0.4),
+                 0 0 100px rgba(212, 175, 55, 0.2);
+    margin-bottom: 20px;
+    animation: titleGlow 3s ease-in-out infinite;
+}
+
+.intro-subtitle {
+    font-size: 1.2rem;
+    color: var(--gold-light);
+    opacity: 0.7;
+    letter-spacing: 5px;
+    margin-bottom: 40px;
+}
+
+.intro-btn {
+    padding: 15px 50px;
+    background: linear-gradient(135deg, transparent, rgba(212, 175, 55, 0.2));
+    border: 2px solid var(--gold-primary);
+    color: var(--gold-primary);
+    font-size: 1.1rem;
+    letter-spacing: 5px;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    position: relative;
+    overflow: hidden;
+}
+
+.intro-btn:hover {
+    background: rgba(212, 175, 55, 0.3);
+    box-shadow: 0 0 30px rgba(212, 175, 55, 0.5);
+    transform: scale(1.05);
+}
+
+.intro-btn::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(212, 175, 55, 0.4), transparent);
+    animation: shimmer 2s infinite;
+}
+
+@keyframes fadeInUp {
+    from {
+        opacity: 0;
+        transform: translateY(30px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes titleGlow {
+    0%, 100% {
+        text-shadow: 0 0 30px rgba(212, 175, 55, 0.8),
+                     0 0 60px rgba(212, 175, 55, 0.4);
+    }
+    50% {
+        text-shadow: 0 0 50px rgba(212, 175, 55, 1),
+                     0 0 100px rgba(212, 175, 55, 0.6),
+                     0 0 150px rgba(212, 175, 55, 0.3);
+    }
+}
+
+@keyframes shimmer {
+    to {
+        left: 100%;
+    }
+}
+
+/* ===== 过渡遮罩 ===== */
+.transition-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 900;
+    background: var(--purple-deep);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 1s ease;
+}
+
+.transition-overlay.hidden {
+    opacity: 0;
+    visibility: hidden;
+}
+
+.transition-overlay.active {
+    opacity: 1;
+    visibility: visible;
+}
+
+.portal-effect {
+    width: 200px;
+    height: 200px;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--gold-primary) 0%, transparent 70%);
+    animation: portalPulse 1s ease-in-out infinite;
+    opacity: 0.5;
+}
+
+#transition-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+}
+
+@keyframes portalPulse {
+    0%, 100% { transform: scale(1); opacity: 0.5; }
+    50% { transform: scale(1.5); opacity: 0.8; }
+}
+
+/* ===== 选牌光柱特效 ===== */
+.light-pillar {
+    position: fixed;
+    left: 50%;
+    top: -100%;
+    width: 100px;
+    height: 200%;
+    background: linear-gradient(to bottom,
+        transparent 0%,
+        rgba(212, 175, 55, 0.1) 20%,
+        rgba(212, 175, 55, 0.4) 40%,
+        rgba(244, 228, 166, 0.8) 50%,
+        rgba(212, 175, 55, 0.4) 60%,
+        rgba(212, 175, 55, 0.1) 80%,
+        transparent 100%);
+    transform: translateX(-50%);
+    animation: pillarFall 0.8s ease-out forwards;
+    z-index: 800;
+    pointer-events: none;
+}
+
+@keyframes pillarFall {
+    from {
+        top: -100%;
+        opacity: 0;
+    }
+    50% {
+        opacity: 1;
+    }
+    to {
+        top: 0%;
+        opacity: 0;
+    }
+}
+
+/* ===== 飞行卡牌拖尾效果 ===== */
+.tarot-card.flying::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: linear-gradient(135deg,
+        rgba(212, 175, 55, 0.5) 0%,
+        transparent 50%,
+        rgba(212, 175, 55, 0.3) 100%);
+    border-radius: 10px;
+    animation: trailGlow 0.8s ease-out forwards;
+}
+
+@keyframes trailGlow {
+    from {
+        opacity: 1;
+        transform: scale(1.1);
+    }
+    to {
+        opacity: 0;
+        transform: scale(1);
+    }
+}
+
+/* ===== 解读页呈现动画 ===== */
+.reading-card.reveal {
+    opacity: 0;
+    animation: cardReveal 0.8s ease forwards;
+}
+
+@keyframes cardReveal {
+    from {
+        opacity: 0;
+        transform: translateY(20px) scale(0.9);
+        filter: blur(5px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+        filter: blur(0);
+    }
+}
+
+.interpretation-item.reveal {
+    opacity: 0;
+    animation: textReveal 1s ease forwards;
+}
+
+@keyframes textReveal {
+    from {
+        opacity: 0;
+        text-shadow: 0 0 20px rgba(212, 175, 55, 1);
+        filter: blur(10px);
+    }
+    to {
+        opacity: 1;
+        text-shadow: none;
+        filter: blur(0);
+    }
+}
+
+/* ===== 星尘环绕卡牌 ===== */
+.card-star-dust {
+    position: absolute;
+    width: 150%;
+    height: 150%;
+    top: -25%;
+    left: -25%;
+    pointer-events: none;
+}
+
+/* ===== 音乐按钮状态 ===== */
+#sound-toggle.muted svg path {
+    opacity: 0.3;
+}
+
+/* ===== 牌堆页 ===== */
+#stack-page {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(135deg, var(--purple-deep) 0%, var(--purple-dark) 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+}
+
+/* 牌堆页隐藏状态 */
+#stack-page.hidden {
+    display: none;
+}
+
+/* 牌堆页显示状态 */
+#stack-page.active {
+    display: flex;
+}
+
+#stack-particle-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+}
+
+.trail-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 20;
+    pointer-events: none;
+}
+
+.stack-magic-circle {
+    position: absolute;
+    width: 500px;
+    height: 500px;
+    z-index: 5;
+}
+
+.stack-svg {
+    width: 100%;
+    height: 100%;
+    animation: rotateStack 12s linear infinite;
+}
+
+@keyframes rotateStack {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+/* 螺旋牌堆 */
+.card-stack {
+    position: relative;
+    width: 120px;
+    height: 200px;
+    z-index: 10;
+    transform-style: preserve-3d;
+    animation: stackFloat 3s ease-in-out infinite, stackRotate 8s linear infinite;
+}
+
+@keyframes stackFloat {
+    0%, 100% { transform: translateY(0) rotateZ(0deg); }
+    50% { transform: translateY(-20px) rotateZ(5deg); }
+}
+
+@keyframes stackRotate {
+    from { transform: rotateY(0deg); }
+    to { transform: rotateY(360deg); }
+}
+
+.card-stack-item {
+    position: absolute;
+    width: var(--card-width);
+    height: var(--card-height);
+    border-radius: 10px;
+    border: 2px solid rgba(212, 175, 55, 0.6);
+    background: linear-gradient(135deg, #2a1a4a, #1a0a2e);
+    backface-visibility: hidden;
+    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+    /* 紧凑度过渡动画 */
+    transition: transform 0.3s ease;
+}
+
+.card-stack-item img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 8px;
+}
+
+.card-stack-item.fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--gold-primary);
+    font-size: 12px;
+}
+
+/* 提示文字 */
+.stack-hint {
+    position: absolute;
+    bottom: 50px;
+    text-align: center;
+    z-index: 30;
+}
+
+.hint-main {
+    font-size: 1.5rem;
+    color: var(--gold-primary);
+    letter-spacing: 5px;
+    margin-bottom: 10px;
+    text-shadow: 0 0 20px rgba(212, 175, 55, 0.5);
+}
+
+.hint-sub {
+    font-size: 0.9rem;
+    color: var(--gold-light);
+    opacity: 0.7;
+    letter-spacing: 2px;
+}
+
+.circle-progress {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 150px;
+    height: 150px;
+    z-index: 25;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+
+.circle-progress.active {
+    opacity: 1;
+}
+
+.progress-ring {
+    position: absolute;
+    width: 120px;
+    height: 120px;
+    border-radius: 50%;
+    border: 3px solid rgba(212, 175, 55, 0.3);
+    animation: progressRotate 2s linear infinite;
+}
+
+.progress-ring::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    border: 3px solid var(--gold-primary);
+    clip-path: polygon(50% 0%, 100% 0%, 100% 100%, 50% 100%, 50% 50%, 0% 50%, 0% 0%, 50% 0%);
+    animation: progressFill 1s ease forwards;
+}
+
+@keyframes progressRotate {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.progress-text {
+    font-size: 1.2rem;
+    color: var(--gold-primary);
+    text-shadow: 0 0 10px rgba(212, 175, 55, 0.5);
+}
+
+/* 散牌动画 */
+.card-stack-item.scattering {
+    animation: scatterCard 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+
+@keyframes scatterCard {
+    0% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 0;
+        transform: translate(var(--scatter-x), var(--scatter-y)) scale(0.5);
+    }
+}
+
+/* 牌飞入环形动画 */
+.tarot-card.flying-in {
+    animation: flyToRing 1s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+
+@keyframes flyToRing {
+    from {
+        opacity: 0;
+        transform: translate(0, 0) scale(0.5);
+    }
+    to {
+        opacity: 1;
+        transform: translate(var(--ring-x), var(--ring-y)) scale(1);
+    }
+}
+
+/* 散牌完成后的环形卡牌 - 仅处理模糊效果 */
+.tarot-card.from-stack {
+    filter: blur(5px);
+    animation: appearFromStack 0.8s ease;
+    animation-delay: var(--appear-delay);
+}
+
+@keyframes appearFromStack {
+    0% {
+        filter: blur(5px);
+    }
+    100% {
+        filter: blur(0);
+    }
+}

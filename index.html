@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>塔罗牌3D命运之轮</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!--
+    ================================================================================
+    【重要提示】本项目需用户自行下载塔罗牌图片资源，图片路径要求：
+    - 卡牌背面图：/images/back/back1.png ~ /images/back/back7.png（至少7张循环使用）
+    - 卡牌正面图：/images/front/[卡牌id].png
+      例如：/images/front/00-TheFool.png、/images/front/Cups-01.png
+
+    所有图片路径仅为示例，需用户根据实际文件结构调整
+    ================================================================================
+    -->
+
+    <!-- 开场遮罩 -->
+    <div id="intro-overlay" class="intro-overlay">
+        <canvas id="intro-canvas" class="intro-canvas"></canvas>
+        <div class="intro-content">
+            <h1 class="intro-title">THE FATE RING</h1>
+            <p class="intro-subtitle">命运的齿轮开始转动...</p>
+            <button id="intro-start-btn" class="intro-btn" onclick="startExperience()">开始占卜</button>
+        </div>
+    </div>
+
+    <!-- 过渡遮罩 -->
+    <div id="transition-overlay" class="transition-overlay hidden">
+        <div class="portal-effect"></div>
+        <canvas id="transition-canvas"></canvas>
+    </div>
+
+    <!-- 牌堆页 - 螺旋牌堆 + 手势画圈散牌 -->
+    <div id="stack-page" class="page hidden">
+        <canvas id="stack-particle-canvas"></canvas>
+        <canvas id="circle-trail-canvas" class="trail-canvas"></canvas>
+
+        <!-- 魔法阵 -->
+        <div class="stack-magic-circle">
+            <svg viewBox="0 0 400 400" class="stack-svg">
+                <defs>
+                    <linearGradient id="stackGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" style="stop-color:#d4af37;stop-opacity:1" />
+                        <stop offset="50%" style="stop-color:#f4e4a6;stop-opacity:1" />
+                        <stop offset="100%" style="stop-color:#d4af37;stop-opacity:1" />
+                    </linearGradient>
+                </defs>
+                <circle cx="200" cy="200" r="190" fill="none" stroke="url(#stackGold)" stroke-width="2" opacity="0.5"/>
+                <circle cx="200" cy="200" r="150" fill="none" stroke="url(#stackGold)" stroke-width="1" opacity="0.3"/>
+                <circle cx="200" cy="200" r="100" fill="none" stroke="url(#stackGold)" stroke-width="1" opacity="0.4"/>
+            </svg>
+        </div>
+
+        <!-- 提示文字 -->
+        <div class="stack-hint">
+            <p class="hint-main">画圈召唤命运之牌</p>
+            <p class="hint-sub">用手指在空中画一个圆圈</p>
+            <div class="circle-progress">
+                <div class="progress-ring"></div>
+                <span class="progress-text">0%</span>
+            </div>
+        </div>
+
+        <!-- 螺旋牌堆 -->
+        <div id="card-stack" class="card-stack">
+            <!-- 动态生成 -->
+        </div>
+    </div>
+
+    <!-- 全局摄像头容器（跨页面共用） -->
+    <div id="global-camera-container" class="camera-container hidden">
+        <video id="global-camera-video" class="camera-video" autoplay playsinline></video>
+        <canvas id="global-gesture-canvas" class="gesture-canvas"></canvas>
+        <div class="gesture-status">
+            <span id="global-gesture-indicator">正在初始化...</span>
+        </div>
+    </div>
+
+    <!-- 选牌页 -->
+    <div id="selection-page" class="page">
+        <!-- 背景粒子画布占位 -->
+        <canvas id="particle-canvas"></canvas>
+
+        <!-- 魔法阵SVG -->
+        <div class="magic-circle-container">
+            <svg class="magic-circle" viewBox="0 0 400 400">
+                <defs>
+                    <linearGradient id="goldGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" style="stop-color:#d4af37;stop-opacity:1" />
+                        <stop offset="50%" style="stop-color:#f4e4a6;stop-opacity:1" />
+                        <stop offset="100%" style="stop-color:#d4af37;stop-opacity:1" />
+                    </linearGradient>
+                </defs>
+                <!-- 外圈 -->
+                <circle cx="200" cy="200" r="190" fill="none" stroke="url(#goldGradient)" stroke-width="1" opacity="0.6"/>
+                <circle cx="200" cy="200" r="180" fill="none" stroke="url(#goldGradient)" stroke-width="0.5" opacity="0.4"/>
+                <!-- 六芒星 -->
+                <polygon points="200,40 320,150 320,250 200,360 80,250 80,150" fill="none" stroke="url(#goldGradient)" stroke-width="1" opacity="0.5"/>
+                <polygon points="200,360 320,250 320,150 200,40 80,150 80,250" fill="none" stroke="url(#goldGradient)" stroke-width="1" opacity="0.5" transform="rotate(180, 200, 200)"/>
+                <!-- 内圈装饰 -->
+                <circle cx="200" cy="200" r="100" fill="none" stroke="url(#goldGradient)" stroke-width="0.5" opacity="0.3"/>
+                <circle cx="200" cy="200" r="60" fill="none" stroke="url(#goldGradient)" stroke-width="0.5" opacity="0.3"/>
+                <!-- 符文装饰 -->
+                <text x="200" y="30" text-anchor="middle" fill="#d4af37" font-size="12" opacity="0.6">♈</text>
+                <text x="350" y="200" text-anchor="middle" fill="#d4af37" font-size="12" opacity="0.6">☽</text>
+                <text x="200" y="385" text-anchor="middle" fill="#d4af37" font-size="12" opacity="0.6">♄</text>
+                <text x="50" y="200" text-anchor="middle" fill="#d4af37" font-size="12" opacity="0.6">♃</text>
+            </svg>
+        </div>
+
+        <!-- 顶部标题 -->
+        <header class="header">
+            <h1 class="main-title">THE FATE RING</h1>
+            <p class="subtitle">选择三张属于你的宿命之牌</p>
+        </header>
+
+        <!-- 控制按钮 -->
+        <div class="control-buttons">
+            <button id="sound-toggle" class="control-btn" title="音乐">
+                <svg viewBox="0 0 24 24" width="24" height="24">
+                    <path fill="#d4af37" d="M14,3.23V5.29C16.89,6.15 19,8.93 19,12C19,15.07 16.89,17.85 14,18.71V20.77C18.01,19.86 21,16.28 21,12C21,7.72 18.01,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.54 14,7.65V16.34C15.5,15.46 16.5,13.77 16.5,12M3,9V15H7L12,20V4L7,9H3Z"/>
+                </svg>
+                <span>音乐</span>
+            </button>
+            <button id="gesture-toggle" class="control-btn" title="手势模式">
+                <svg viewBox="0 0 24 24" width="24" height="24">
+                    <path fill="#d4af37" d="M9,11.75A1.25,1.25 0 0,0 7.75,13A1.25,1.25 0 0,0 9,14.25A1.25,1.25 0 0,0 10.25,13A1.25,1.25 0 0,0 9,11.75M15,11.75A1.25,1.25 0 0,0 13.75,13A1.25,1.25 0 0,0 15,14.25A1.25,1.25 0 0,0 16.25,13A1.25,1.25 0 0,0 15,11.75M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20C7.59,20 4,16.41 4,12C4,11.71 4.02,11.42 4.05,11.14C6.41,10.09 8.28,8.16 9.26,5.92C11.07,8.44 14.05,10.11 17.44,10.11C18.19,10.11 18.92,10.02 19.62,9.84C19.87,10.52 20,11.25 20,12C20,16.41 16.41,20 12,20Z"/>
+                </svg>
+                <span>手势</span>
+            </button>
+            <button id="fullscreen-toggle" class="control-btn" title="全屏">
+                <svg viewBox="0 0 24 24" width="24" height="24">
+                    <path fill="#d4af37" d="M5,5H10V7H7V10H5V5M14,5H19V10H17V7H14V5M17,14H19V19H14V17H17V14M10,17V19H5V14H7V17H10Z"/>
+                </svg>
+                <span>全屏</span>
+            </button>
+        </div>
+
+        <!-- 3D卡牌环形容器 -->
+        <div id="card-ring-container">
+            <div id="card-ring"></div>
+            <!-- 能量环画布 -->
+            <canvas id="energy-ring-canvas"></canvas>
+        </div>
+
+        <!-- 底部卡槽 -->
+        <div class="card-slots">
+            <div class="slot" data-slot="past">
+                <div class="slot-label">过去</div>
+                <div class="slot-card">
+                    <div class="slot-placeholder">
+                        <span class="slot-number">1</span>
+                    </div>
+                </div>
+            </div>
+            <div class="slot" data-slot="present">
+                <div class="slot-label">现在</div>
+                <div class="slot-card">
+                    <div class="slot-placeholder">
+                        <span class="slot-number">2</span>
+                    </div>
+                </div>
+            </div>
+            <div class="slot" data-slot="future">
+                <div class="slot-label">未来</div>
+                <div class="slot-card">
+                    <div class="slot-placeholder">
+                        <span class="slot-number">3</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 长按提示 -->
+        <div id="long-press-hint" class="hint hidden">
+            <div class="hint-progress"></div>
+            <span>正在选牌...</span>
+        </div>
+    </div>
+
+    <!-- 解读页 -->
+    <div id="reading-page" class="page">
+        <canvas id="reading-particle-canvas"></canvas>
+
+        <div class="magic-circle-container reading-magic">
+            <svg class="magic-circle" viewBox="0 0 400 400">
+                <defs>
+                    <linearGradient id="goldGradient2" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" style="stop-color:#d4af37;stop-opacity:1" />
+                        <stop offset="50%" style="stop-color:#f4e4a6;stop-opacity:1" />
+                        <stop offset="100%" style="stop-color:#d4af37;stop-opacity:1" />
+                    </linearGradient>
+                </defs>
+                <circle cx="200" cy="200" r="190" fill="none" stroke="url(#goldGradient2)" stroke-width="1" opacity="0.4"/>
+                <circle cx="200" cy="200" r="100" fill="none" stroke="url(#goldGradient2)" stroke-width="0.5" opacity="0.3"/>
+            </svg>
+        </div>
+
+        <header class="header reading-header">
+            <h1 class="main-title">命运解读</h1>
+            <p class="subtitle">愿星光指引你的道路</p>
+        </header>
+
+        <!-- 选中的卡牌展示 -->
+        <div class="selected-cards-display">
+            <!-- 动态生成 -->
+        </div>
+
+        <!-- 单卡解读区 -->
+        <div class="card-interpretations">
+            <!-- 动态生成 -->
+        </div>
+
+        <!-- 整体解读 -->
+        <div class="overall-interpretation">
+            <h3>整体运势</h3>
+            <p class="overall-text"></p>
+        </div>
+
+        <!-- 重新占卜按钮 -->
+        <button id="restart-btn" class="restart-button">
+            <svg viewBox="0 0 24 24" width="20" height="20">
+                <path fill="#d4af37" d="M12,4V2A10,10 0 0,0 2,12H4A8,8 0 0,1 12,4M12,20A8,8 0 0,1 4,12H2A10,10 0 0,0 12,22V20M18,12A6,6 0 0,0 12,6V8A4,4 0 0,1 16,12H18M12,16A4,4 0 0,1 8,12H6A6,6 0 0,0 12,18V16Z"/>
+            </svg>
+            重新占卜
+        </button>
+    </div>
+
+    <!-- 背景音乐 -->
+    <!--
+    【重要提示】需用户准备音频文件：audio/background.mp3
+    -->
+    <audio id="background-audio" loop preload="auto">
+        <source src="audio/background.mp3" type="audio/mpeg">
+    </audio>
+
+    <!-- MediaPipe CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous"></script>
+
+    <script src="tarot-data.js"></script>
+    <script src="app.js"></script>
+    <script src="gesture.js"></script>
+</body>
+</html>
